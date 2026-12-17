@@ -1,0 +1,72 @@
+name: Kodalgo automated review
+on:
+  workflow_call:
+    inputs:
+      workspace:
+        type: string
+        required: true
+      provider:
+        type: string
+        required: true
+    secrets:
+      ai_key:
+        required: true
+permissions:
+  contents: read
+  pull-requests: read
+  checks: read
+  statuses: read
+  id-token: write
+jobs:
+  analyze:
+    # Never check out PR code, use a PR-controlled action, restore a cache or run a build here.
+    if: >-
+      github.event_name == 'pull_request_target' &&
+      github.event.pull_request.head.repo.id == github.event.repository.id &&
+      github.event.pull_request.base.ref == github.event.repository.default_branch &&
+      !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Verify the pinned Kodalgo CLI
+        env:
+          ARCHIVE: https://github.com/jbjorge/kodalgo-releases/releases/download/desktop-v0.1.2-unsigned/kodalgo-0.1.2-linux-x64-cli.tar.gz
+          SHA256: f0c70b721c9509d323e7563d719ebaa91ce393cf522dabdbeb9375fc6717f2e0
+          WORKSPACE: ${{ inputs.workspace }}
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP"
+          curl --retry 2 -fsSL --proto '=https' --proto-redir '=https' "$ARCHIVE" -o cli.tar.gz
+          printf '%s  cli.tar.gz\n' "$SHA256" | sha256sum -c -
+          tar -xzf cli.tar.gz
+          jq -e --arg workspace "$WORKSPACE" '.KODALGO_SYNC_URL == "https://sync.kodalgo.com" and .KODALGO_SYNC_WORKSPACE == $workspace' cli/config.json >/dev/null || {
+            echo "::error::The workflow workspace must match the pinned CLI configuration."
+            exit 1
+          }
+      - name: Analyze this revision and publish to Kodalgo Sync
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AI_KEY: ${{ secrets.ai_key }}
+          PROVIDER: ${{ inputs.provider }}
+          PR: ${{ github.event.pull_request.number }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP"
+          test -n "$AI_KEY" || { echo "::error::Add KODALGO_AI_KEY in Actions secrets."; exit 1; }
+          case "$PROVIDER" in
+            openai) export OPENAI_API_KEY="$AI_KEY" ;;
+            claude) export ANTHROPIC_API_KEY="$AI_KEY" ;;
+            *) echo "::error::Choose openai or claude."; exit 1 ;;
+          esac
+          unset AI_KEY
+          result="$RUNNER_TEMP/analysis.json"
+          trap 'rm -f "$result"' EXIT
+          if ! ./cli/kodalgo analyze --repo "$GITHUB_REPOSITORY" --pr "$PR" \
+            --base "$BASE" --head "$HEAD" --provider "$PROVIDER" \
+            --output "$result" --publish; then
+            test -s "$result" || { echo "::error::Check the Sync registration, PR revision and AI credentials."; exit 1; }
+            ./cli/kodalgo sync publish "$result"
+          fi
+          echo "Review published. Open this revision in Kodalgo Desktop → Shared analysis." >> "$GITHUB_STEP_SUMMARY"
