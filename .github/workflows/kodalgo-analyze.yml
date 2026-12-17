@@ -10,7 +10,9 @@ on:
         required: true
     secrets:
       ai_key:
-        required: true
+        required: false
+      copilot_token:
+        required: false
 permissions:
   contents: read
   pull-requests: read
@@ -30,8 +32,8 @@ jobs:
     steps:
       - name: Verify the pinned Kodalgo CLI
         env:
-          ARCHIVE: https://github.com/jbjorge/kodalgo-releases/releases/download/desktop-v0.1.2-unsigned/kodalgo-0.1.2-linux-x64-cli.tar.gz
-          SHA256: f0c70b721c9509d323e7563d719ebaa91ce393cf522dabdbeb9375fc6717f2e0
+          ARCHIVE: https://github.com/jbjorge/kodalgo-releases/releases/download/desktop-v0.1.3-unsigned/kodalgo-0.1.3-linux-x64-cli.tar.gz
+          SHA256: 9e9d7c46e4b183975531a38be4adabac1cbd51d902933236091c73d494860e08
           WORKSPACE: ${{ inputs.workspace }}
         run: |
           set -eu
@@ -46,6 +48,7 @@ jobs:
       - name: Analyze this revision and publish to Kodalgo Sync
         env:
           GH_TOKEN: ${{ github.token }}
+          COPILOT_TOKEN: ${{ secrets.copilot_token }}
           AI_KEY: ${{ secrets.ai_key }}
           PROVIDER: ${{ inputs.provider }}
           PR: ${{ github.event.pull_request.number }}
@@ -54,13 +57,17 @@ jobs:
         run: |
           set -eu
           cd "$RUNNER_TEMP"
-          test -n "$AI_KEY" || { echo "::error::Add KODALGO_AI_KEY in Actions secrets."; exit 1; }
+          test "$PROVIDER" = copilot || test -n "$AI_KEY" || { echo "::error::Add KODALGO_AI_KEY in Actions secrets."; exit 1; }
           case "$PROVIDER" in
+            copilot)
+              test -n "$COPILOT_TOKEN" || { echo "::error::Add KODALGO_COPILOT_TOKEN in Actions secrets."; exit 1; }
+              export COPILOT_GITHUB_TOKEN="$COPILOT_TOKEN"
+              ;;
             openai) export OPENAI_API_KEY="$AI_KEY" ;;
             claude) export ANTHROPIC_API_KEY="$AI_KEY" ;;
-            *) echo "::error::Choose openai or claude."; exit 1 ;;
+            *) echo "::error::Choose copilot, openai or claude."; exit 1 ;;
           esac
-          unset AI_KEY
+          unset AI_KEY COPILOT_TOKEN
           result="$RUNNER_TEMP/analysis.json"
           trap 'rm -f "$result"' EXIT
           if ! ./cli/kodalgo analyze --repo "$GITHUB_REPOSITORY" --pr "$PR" \
