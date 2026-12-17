@@ -32,7 +32,7 @@ jobs:
     steps:
       - name: Verify the pinned Kodalgo CLI
         env:
-          ARCHIVE: https://github.com/jbjorge/kodalgo-releases/releases/download/desktop-v0.1.3-unsigned/kodalgo-0.1.3-linux-x64-cli.tar.gz
+          ARCHIVE: https://github.com/kodalgo/kodalgo-releases/releases/download/desktop-v0.1.3-unsigned/kodalgo-0.1.3-linux-x64-cli.tar.gz
           SHA256: 9e9d7c46e4b183975531a38be4adabac1cbd51d902933236091c73d494860e08
           WORKSPACE: ${{ inputs.workspace }}
         run: |
